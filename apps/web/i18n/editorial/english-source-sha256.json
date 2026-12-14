@@ -1,6 +1,6 @@
 {
   "bit-shift-cnn-accelerator-zynq": "5071c3438186c1f42e0be5805b92d1298e8c94c388f2a12c9af14be121364e58",
-  "independent-on-premises-k3s-platform-engineering": "dec7258450e9ac860e7fd5a0ae0cc195bab343f97dcec8484ab904737cf413c7",
+  "independent-on-premises-k3s-platform-engineering": "fb47e2ff812328f1b0cab11fbb41a68396944e15165e93a93ee16152a469f481",
   "rokaf-async-workers-and-idempotency": "5dfc4d92901337738900cda0bc63b9211ebe8f8e166349ee9dfb0939916adc39",
   "rokaf-chat-attachments-object-storage": "8cdd69f6f7474048e1fdf8236a51d96ca1c8a255bccd1d9e96717af597b9e419",
   "rokaf-clickhouse-replication-migration": "d51cf094a84d9112b84a3999d1fd002afdb12f3e47c460eefce333daf43573e6",
@@ -34,10 +34,11 @@
   "green-reviewer-flutter-web-platform": "fa456017b7a0b3c289b1dfad2eeaf57953b93f3db95c121a705f52f405bd2cdb",
   "escape-from-the-dark-fpga-vga": "52b4f86170a3a71250d6925cf4cb2e2265a0cbc617d6d46b4315d9fa96c968a1",
   "rokaf-gitops-domain-tls-standardization": "089a536a64e505c2e86c3cf396e2db1c065982566b8581b7e6441496984d56a8",
-  "rokaf-k3s-pod-density-capacity": "6ca778274caaf7b8b8772fe534f964e62bdfa05d025276efc837eded0f0ba404",
+  "rokaf-k3s-pod-density-capacity": "65e6b99e6541cb7b28b7b15e266bf1e3dfc5261b0778834e59b49be122b5b3c6",
   "linux-containerd-overlayfs-snapshot-failures": "8d9358c6c46d4191411a02ba9fac1688bff06482f5150358fe28f0e788d78afa",
   "linux-vfs-mount-lifecycle": "902a09a2e9da67bf02857e64434a324457fd7cecec3688f956360f9b99dd7bc4",
   "linux-disk-io-journaling-writeback": "04479a8cdd77a6e0af4ccbbf637e656a2b4b782475e60aa7ab90b55ad4ed492e",
   "linux-host-memory-accounting-cgroups": "f23d45e3575b30649a832f64bdd4cc2ffc2e826379a290e60aab79f8ae52d2c7",
-  "linux-container-runtime-storage-migration": "d9dc0079eaf68f1fde160bed5ecbcff5772dd35d941d7d06dd78ef8376222812"
+  "linux-container-runtime-storage-migration": "d9dc0079eaf68f1fde160bed5ecbcff5772dd35d941d7d06dd78ef8376222812",
+  "rokaf-k3s-cidr-cluster-migration": "b42b42343d665731e1594dff548611971d80a487065badf4d253f2848b83c6f7"
 }

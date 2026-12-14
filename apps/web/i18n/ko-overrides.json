@@ -923,5 +923,10 @@
   "Mar–Aug 2026": "2026년 3~8월",
   "Jan–Mar 2026": "2026년 1~3월",
   "Project cards show the period of the work. Exact dates, when known, and publication history are available on the individual project pages.": "프로젝트 목록에는 실제 수행 기간만 표시한다. 정확한 날짜와 공개·수정 기록은 각 프로젝트 상세 페이지에서 확인할 수 있다.",
-  "Independently built & operated": "직접 구축·운영"
+  "Independently built & operated": "직접 구축·운영",
+  "K3s Pod CIDR Expansion and Stateful Cluster Migration": "K3s Pod CIDR 확장과 Stateful 클러스터 이전",
+  "K3s Pod CIDR Expansion and Stateful Cluster Migration | Jihwan Park": "K3s Pod CIDR 확장과 Stateful 클러스터 이전 | 박지환",
+  "Anticipating session-scoped agent demand, I proposed wider node Pod subnets and rebuilt the cluster while preserving stateful workloads and their recovery dependencies.": "사용자 세션별 Agent 수요를 예측해 노드 Pod 서브넷 확장을 제안하고, 영속 워크로드와 복구 의존성을 보존하며 클러스터를 재구성했다.",
+  "Capacity planning, migration architecture, cluster reconstruction and service recovery": "수용량 설계, 이전 아키텍처 설계, 클러스터 재구성 및 서비스 복구",
+  "Disaster Recovery": "재해 복구"
 }

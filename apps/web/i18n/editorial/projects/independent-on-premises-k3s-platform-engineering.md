@@ -94,6 +94,7 @@ GPU에서도 비슷한 문제가 있었다. Time-slicing으로 스케줄러에 �
 | 메모리 사용량 분석 | [RSS, PSS와 cgroup 메모리 Accounting](/projects/linux-host-memory-accounting-cgroups/) |
 | 런타임 저장 공간 | [K3s data-dir와 containerd 저장 공간 이전](/projects/linux-container-runtime-storage-migration/) |
 | 노드 리소스 제한 | [Pod 밀도와 IP 할당](/projects/rokaf-k3s-pod-density-capacity/) |
+| 네트워크 수용량 및 상태 이전 | [Pod CIDR 확장과 클러스터 이전](/projects/rokaf-k3s-cidr-cluster-migration/) |
 
 그림을 생성하거나 작은 실험을 재현하는 [코드도 함께 보관했다](https://github.com/Petooooo/Petooooo.github.io/tree/main/apps/web/scripts). 각 글의 실험은 당시 운영 환경에 접근하지 않고도 실행할 수 있다.
 

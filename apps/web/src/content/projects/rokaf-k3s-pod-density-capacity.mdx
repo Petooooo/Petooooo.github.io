@@ -4,7 +4,7 @@ description: "Why I raised the per-node Pod ceiling from 110 to 220, and why sch
 date: "2026-11-24"
 datePrecision: "day"
 recordedAt: "2026-11-24"
-updated: "2026-11-24"
+updated: "2026-12-14"
 draft: false
 reviewed: true
 sensitivity: sanitized
@@ -126,6 +126,10 @@ If larger node ranges actually become necessary, I would prefer to validate a pl
 The observed outcome was a resolution of the immediate Pending-Pod problem following the change from 110 to 220. The next step in establishing an operating envelope would be to verify the effective configuration and the Node's reported allocatable Pods, observe pending workloads and IP allocation failures, and deliberately evaluate recovery headroom as the workload grows. I have not recorded a 220-Pod load test, throughput improvement, full-fleet rollout or outage-free migration here.
 
 The decision was deliberately small: increase the limit that was getting in the way, preserve the network configuration, and keep the wider architecture available as a future option. The common lesson with my other K3s work is that a platform's apparent capacity is composed of several independent contracts. Changing one of them is useful only if the others can still hold.
+
+## December follow-up
+
+The anticipated address-space constraint became an engineering requirement for the next session-scoped agent workloads. In December I proposed and completed a replacement-cluster migration to expand the node CIDR from /24 to /22, including stateful service recovery. That later work has its own record: [K3s Pod CIDR Expansion and Stateful Cluster Migration](/projects/rokaf-k3s-cidr-cluster-migration/). It does not change the scope of the November incident described above.
 
 ## Related engineering records
 

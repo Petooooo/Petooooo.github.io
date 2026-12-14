@@ -1,0 +1,158 @@
+---
+title: "K3s Pod CIDR Expansion and Stateful Cluster Migration"
+description: "Anticipating session-scoped agent demand, I proposed wider node Pod subnets and rebuilt the cluster while preserving stateful workloads and their recovery dependencies."
+date: "2026-12-14"
+datePrecision: "day"
+recordedAt: "2026-12-14"
+updated: "2026-12-14"
+draft: false
+reviewed: true
+sensitivity: sanitized
+category: "Systems Engineering"
+area: "Infrastructure & Reliability"
+tags: ["K3s", "Kubernetes", "Flannel", "Longhorn", "Capacity Planning", "Disaster Recovery"]
+type: "implementation-note"
+role: "Capacity planning, migration architecture, cluster reconstruction and service recovery"
+period: "Dec 2026"
+status: "active"
+techStack: ["K3s", "Kubernetes", "Flannel", "Longhorn", "MinIO", "Nexus", "MetalLB"]
+---
+
+> **December 2026 · sanitized operating record.** I proposed and carried out a replacement-cluster migration to widen the per-node Pod CIDR from /24 to /22. The motivation was the planned session-scoped agent execution architecture, not an observed exhaustion of all Pod IPs. The work was completed during the December 13–14 maintenance window and its morning follow-up. The diagrams use illustrative address ranges and dependency graphs rather than the operating network's topology.
+
+## Capacity planning for a different kind of workload
+
+I had already built the internal K3s platform and was responsible for its deployment and operation. In November, increasing the kubelet Pod ceiling resolved an immediate scheduling problem. It was a deliberately narrow change: I had not enlarged the network.
+
+The next problem emerged while considering how the next generation of our AI platform would execute agents. A user session would need an independent sandbox, and a sandbox could require multiple Pods. Unlike a small number of long-running application replicas, this architecture would make part of the infrastructure demand proportional to the number of concurrent sessions. I proposed expanding the per-node address budget before the new workload arrived.
+
+A cluster that appears comfortable while serving fixed deployments can have a much smaller margin under session creation, cleanup and retries. A scheduler slot, an available Pod IP and a successfully created sandbox are different resources. I did not want the developers to discover that distinction during a rollout of the new service.
+
+For a hypothetical node, let the fixed workload consume B slots, each active session need P Pods and the maximum admitted simultaneous sessions be S. A planning constraint is B + P × S ≤ C, where C is the node's effective Pod capacity. An independent constraint applies to address-consuming sandboxes, including allocations that have not yet been released. The two counts need not match. CPU, memory, GPU placement, process limits and control-plane throughput impose further constraints.
+
+<figure className="project-concept-figure"><a href="/figures/journals/cidr-01-demand.svg" target="_blank" rel="noopener noreferrer"><img src="/figures/journals/cidr-01-demand.svg" alt="Illustrative session demand separates fixed workloads, concurrent sessions and spare capacity from the theoretical IP budget." loading="lazy" decoding="async" /></a><figcaption>Session demand and network capacity are separate budgets. The numbers are a worked example, not measured traffic.</figcaption></figure>
+
+| Illustrative quantity | Value |
+| --- | ---: |
+| Fixed Pods on one node | 100 |
+| Pods per session | 4 |
+| Concurrent sessions | 150 |
+| Nominal Pod demand | 700 |
+| Example scheduling ceiling | 800 |
+
+This example leaves 100 scheduling slots, but a /24 cannot accommodate 700 distinct Pod IPs. Even /22 does not prove that 700 Pods can run reliably. It only removes one geometric constraint. The new design left room to evaluate a higher Pod ceiling; it was not a claim that the final system sustained 800 Pods per node or a particular number of users.
+
+## Address allocation geometry
+
+There are three different network settings to reason about. The cluster Pod CIDR is the pool from which node subnets are allocated. The node prefix determines the size of each allocation. The Service CIDR provides virtual Service addresses and is not a second pool for Pod sandboxes. Cluster DNS must have an address inside the appropriate Service range. On K3s server nodes these cluster-wide settings must agree.
+
+With an illustrative fixed IPv4 /16 Pod pool, the total addresses in a node block of prefix p are 2^(32 − p), while the number of available blocks is 2^(p − 16).
+
+| Node prefix | Addresses per block | Blocks within a /16 |
+| --- | ---: | ---: |
+| /24 | 256 | 256 |
+| /23 | 512 | 128 |
+| /22 | 1,024 | 64 |
+
+The change provides four times the raw address space per node while reducing the theoretical number of node allocations by a factor of four. Actual usable IPs depend on the CNI and reservations. In a simple IPv4 bridge and host-local example that excludes network, broadcast and gateway addresses, the corresponding budgets are 253 and 1,021. Those are illustrative limits, not measurements of the deployed allocator.
+
+<figure className="project-concept-figure"><a href="/figures/journals/cidr-02-prefix.svg" target="_blank" rel="noopener noreferrer"><img src="/figures/journals/cidr-02-prefix.svg" alt="Four adjacent /24 blocks occupy exactly the same address interval as a single /22 block." loading="lazy" decoding="async" /></a><figcaption>A new /22 can overlap four existing /24 allocations. A prefix change is not a live expansion of each node's address ownership.</figcaption></figure>
+
+The dangerous part of an in-place change is that the allocator has already assigned ranges to Node objects. Flannel has established subnet leases and forwarding state, and host-local IPAM has records associated with existing sandboxes. Recreating a Pod does not change the subnet recorded for its node. Even when old and new prefix sizes are valid individually, mixing them in one address pool requires a consistent allocation transition.
+
+I considered modifying the running cluster, deleting and rejoining nodes under a new mask, and rebuilding it. I chose the replacement-cluster approach. It let me establish a separate address allocation domain before moving the existing workloads, rather than depend on the behavior of an allocator transitioning between incompatible allocation geometries. Distinct Pod and Service ranges were part of that design; routes, firewall policy and client exposure still had to be reconciled. No actual internal address is reproduced here.
+
+## The migration was a state-transfer problem
+
+A new Kubernetes API server is the easy part. I could regenerate stateless deployments from declarations, but an etcd datastore, a Longhorn volume, a local directory and a private image registry each represent a different kind of state. Copying only manifests or only bytes would not preserve their relationship.
+
+There was also a practical constraint: the hardware belonged to the existing platform. I could not assume an entirely separate permanent fleet for the destination. I began with a host available for the new cluster, bootstrapped the destination and then moved resources in stages.
+
+<figure className="project-concept-figure"><a href="/figures/journals/cidr-03-stages.svg" target="_blank" rel="noopener noreferrer"><img src="/figures/journals/cidr-03-stages.svg" alt="A replacement cluster is prepared separately, then storage dependencies and workers are recovered before the old control-plane hosts move." loading="lazy" decoding="async" /></a><figcaption>Staged cold migration. The diagram conveys ordering rather than actual node count or topology.</figcaption></figure>
+
+| Stage | Purpose |
+| --- | --- |
+| Bootstrap | Create an independent destination control plane with the new allocation geometry |
+| Stage durable data | Prepare Longhorn recovery volumes before the final handover |
+| Move storage and workers | Make required node-local data and storage services available to the destination |
+| Restore dependencies | Recover the object store and private registry, then start dependent workloads |
+| Move remaining servers | Retire the old control-plane runtime and transfer hosts into the new cluster |
+| Reconcile access | Restore external service access and resolve remaining operational issues |
+
+I did not simply point the new server at the old datastore. A replacement control plane has new resource identities and network allocations. The desired specifications can be reconstructed; generated status, resource versions, owner references, old Node bindings and allocated Service IPs cannot be treated as portable desired state. Preserving a database's bytes does not imply preserving an old Kubernetes object's identity.
+
+## Preparing Longhorn volumes before the cutover
+
+The earlier Longhorn incidents had taught me that a healthy-looking volume was not necessarily a usable copy of the intended data. For this migration I selected Longhorn's backup and disaster recovery volume mechanism rather than trying to make a live replica from one cluster belong to another cluster.
+
+An ordinary Longhorn replica belongs to a volume's running engine and control plane. A backup, by contrast, represents a snapshot stored in the backup target. The destination can restore that state into a standby DR volume, then incrementally catch up with newer backups. This is asynchronous state transfer, not synchronous cross-cluster replication.
+
+In the December preparation period I configured the backup target on both sides and worked through backup and DR restore failures. Some backup records were in Error state; another failure involved an unknown replica, and the DR creation attempt reported an unsupported backup block-size value. Comparing the configured block sizes showed that they matched. That ruled out a simple configuration difference but did not establish the root cause of the failed attempt. I ultimately created the required recovery volumes individually from their latest available backups. The preparation record showed most of them as completed and healthy.
+
+<figure className="project-concept-figure"><a href="/figures/journals/cidr-04-dr.svg" target="_blank" rel="noopener noreferrer"><img src="/figures/journals/cidr-04-dr.svg" alt="Source writes stop before a final backup is selected, restored and activated on the destination." loading="lazy" decoding="async" /></a><figcaption>The intended handover invariant is one writable owner, with activation after the selected restore point is available.</figcaption></figure>
+
+The final policy was a cold migration. I planned to keep the source serving during preparation, then stop application writes, take a final incremental backup, wait for the matching restore point and activate the destination volumes. This moves most copying outside the maintenance window. Activation turns a standby recovery volume into a normal volume; it is not a reversible switch back to standby. A restart of the old writer after destination writes begin would introduce two independent histories.
+
+A backup marked Completed only establishes the storage operation's reported state. It is not a cross-volume transaction. For services with multiple volumes, databases or an external object store, stopping and draining the relevant writers before the final backups is important. The backup target also has to remain reachable until restoration has finished. These are the consistency conditions behind the cold-cutover decision; I do not have a retained, exhaustive per-volume journal of final writes, backup identifiers and restored application checksums.
+
+## Local storage and the registry recovery dependency
+
+Longhorn's recovery mechanism did not cover everything. The object store had node-local persistent data, and the private registry depended on its storage backend. Moving the node's cluster membership did not move its data directory. Reinstalling a runtime is not the same operation as reclaiming a PV.
+
+A safe local-data handover has to preserve the backing disk and directory, the correct node placement and the association between the restored PV and the intended PVC. A Retain reclaim policy helps prevent a Kubernetes deletion from requesting storage deletion, but is not a backup and does not protect against an operator erasing the directory. A different data-dir or an empty mount point can look like a new filesystem even when the original data still exists elsewhere.
+
+<figure className="project-concept-figure"><a href="/figures/journals/cidr-05-dependencies.svg" target="_blank" rel="noopener noreferrer"><img src="/figures/journals/cidr-05-dependencies.svg" alt="Node-local object data supports MinIO, which supports Nexus, which supplies images to dependent workloads; Longhorn restores registry metadata separately." loading="lazy" decoding="async" /></a><figcaption>Example of the recovery dependency graph. A registry must not be the sole source of the images required to recover the registry itself.</figcaption></figure>
+
+This dependency determined the sequence on December 13. After moving the storage and other worker hosts, I focused on recovering MinIO and Nexus before moving the remaining old control-plane hosts. I verified that the object store and registry had recovered. The remaining services could then use the internal image supply path rather than rely on the old cluster being available.
+
+The image-supply dependency is especially significant in an isolated network. A new node may have no cached image, and a registry with an unavailable object store cannot provide images merely because its Pod is Running. Recovery requires an independent bootstrap image source or pre-positioned images for the dependency chain. That is a design requirement, not a claim that every bootstrap image was independently inventoried during this maintenance window.
+
+## The control-plane handover and the last mile
+
+After the workers and essential storage dependencies were restored, I stopped the old control-plane runtime on the remaining hosts and completed the runtime cleanup before proceeding with their transfer. The destination was already in operation. This was a controlled transfer of host ownership, not a rolling update of the old control plane into a new one.
+
+I also revisited the difference between server and agent configuration. K3s server settings control the cluster-wide Pod and Service allocation domains. Agent nodes register with the destination server and obtain their assigned PodCIDRs through the control plane; they do not independently choose the cluster's address space. That does not remove the need to validate effective kubelet settings, CNI state and new Node allocations on each host. A stale mount or old runtime data can also outlive the service that used it.
+
+The work extended late into the night. By around 03:30 on December 14 I had checked that the main services were back. I returned to the remaining issues in the morning and completed the migration. That is the actual outcome of the work: the replacement cluster was put into operation and the services were restored, rather than the address change being left as a proposal.
+
+<figure className="project-concept-figure"><a href="/figures/journals/cidr-06-evidence.svg" target="_blank" rel="noopener noreferrer"><img src="/figures/journals/cidr-06-evidence.svg" alt="Separate checks for allocation, forwarding, durable state, service dependencies and application behavior." loading="lazy" decoding="async" /></a><figcaption>A useful acceptance framework for a stateful cluster migration; not a retained record of every individual test.</figcaption></figure>
+
+The following checks distinguish different notions of success. Some are useful as future acceptance tests rather than records of measurements from that night.
+
+| Boundary | Evidence to preserve |
+| --- | --- |
+| Allocation | Effective node prefix, non-overlapping Node PodCIDRs and allocatable Pod capacity |
+| Network | Pod-to-Pod traffic, DNS resolution, Service endpoints and client-facing VIP access |
+| Storage | Restored volume identity, attachment, replica placement and meaningful read/write tests |
+| Dependencies | Object-store access and a private-registry image pull from a newly joined node |
+| Application | Representative requests and access to existing persistent data |
+| Capacity | Session churn, IP allocation failures, scheduling latency and node recovery headroom |
+
+I reported the operational recovery and completed the follow-up fixes. I did not retain sufficient synchronized evidence to publish an exact outage duration, a complete data-parity audit, a failure-free transition, or a measured maximum session count. The planned cold migration accepted interruption; it would be misleading to describe it as zero downtime.
+
+## Reproducing the design constraints
+
+The [companion Python model](https://github.com/Petooooo/Petooooo.github.io/blob/main/apps/web/scripts/build-cidr-migration-figures.py) uses only synthetic addresses and in-memory state. It checks the complete partition of a /16 into /24 and /22 blocks, including that each wider block overlaps exactly four narrower ones. It tests the illustrative session budget against the scheduling ceiling and the two IP budgets separately. A small exhaustive gate model also verifies that destination writes are allowed only when the old writer has stopped, the final backup is available, that backup has been restored, and storage dependencies and binding are ready. It is not a K3s, Flannel or Longhorn integration test, a storage throughput benchmark, or a proof of the original cluster's integrity.
+
+The reason I am particularly satisfied with this work is that the new agent workload had not yet exhausted the network. I was able to recognize a limit in the architecture, propose a change before it became a service failure, and follow that decision through the difficult part: carrying the existing state and dependencies into the replacement platform. The prefix was only the starting point.
+
+## Related engineering records
+
+- [K3s Node Capacity: Pod Limits, IP Allocation and Recovery Headroom](/projects/rokaf-k3s-pod-density-capacity/) — the earlier immediate scheduling fix and the address-space trade-off.
+- [On-Premises K3s Platform: Design and Operations](/projects/independent-on-premises-k3s-platform-engineering/) — the platform I built and operated.
+- [K3s Networking: Pod IP Routing and ClusterIP Services](/projects/rokaf-k3s-cni-service-datapath/) — packet forwarding after address allocation.
+- [Longhorn Replica Failure and Volume Recovery](/projects/rokaf-stateful-storage-and-recovery/) — distinctions between replica health, attachment and data access.
+- [Kubernetes Storage Placement and Failure Domains](/projects/rokaf-storage-placement-and-failure-domains/) — local and replicated data ownership.
+- [Offline GitOps: GitLab Runner, Nexus and Argo CD](/projects/rokaf-offline-gitops-delivery/) — the private image supply chain.
+- [MinIO Migration: Standalone to Distributed](/projects/rokaf-object-storage-migration/) — object-store migration and verification boundaries.
+
+## References
+
+- [K3s server configuration and critical values](https://docs.k3s.io/reference/server-config/)
+- [Kubernetes controller manager flags](https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/)
+- [CNI host-local IPAM](https://www.cni.dev/plugins/current/ipam/host-local/)
+- [Longhorn disaster recovery volumes](https://longhorn.io/docs/1.13.0/snapshots-and-backups/setup-disaster-recovery-volumes/)
+- [Longhorn backup and restore concepts](https://longhorn.io/docs/1.13.0/concepts/)
+- [Kubernetes persistent volumes and reclaim policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
+
+The public references explain the mechanisms; the exact installed Longhorn release and operational configuration are not reproduced here.
