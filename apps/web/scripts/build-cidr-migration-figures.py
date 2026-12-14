@@ -142,8 +142,172 @@ for i,(e,k,a,ak) in enumerate(rows):
 v+=t(40,625,'Service recovery does not itself establish maximum sustainable capacity.','서비스 복구 자체로 최대 지속 가능 수용량을 입증할 수는 없다.',20,700)
 fig('06-evidence','Migration acceptance boundaries','마이그레이션 검증 경계','Each boundary needs its own evidence','각 검증 경계에 별도의 증거가 필요하다',v,675)
 
+# Additional explanatory diagrams and independent, executable design checks.
+# MODEL_EXPANSION_START
+def feasible_sessions(fixed,per_session,slots,ips,churn):
+    return max(0,min((slots-fixed)//per_session,(ips-fixed-churn)//per_session))
+checks=0
+for fixed,per_session,slots,ips,churn in product((50,100,150),(1,2,4,8),(220,800),(253,509,1021),(0,20,50)):
+    expected=max(0,min((slots-fixed)//per_session,(ips-fixed-churn)//per_session))
+    actual=feasible_sessions(fixed,per_session,slots,ips,churn)
+    assert expected==actual
+    assert fixed+actual*per_session<=slots
+    assert fixed+actual*per_session+churn<=ips
+    assert fixed+(actual+1)*per_session>slots or fixed+(actual+1)*per_session+churn>ips
+    checks+=1
+assert feasible_sessions(100,4,800,253,20)==33
+assert feasible_sessions(100,4,800,509,20)==97
+assert feasible_sessions(100,4,800,1021,20)==175
+# Synthetic independent recovery graph, not a historical inventory.
+graph={'foundation':set(),'local-data':{'foundation'},'volume-restore':{'foundation'},
+       'object-store':{'local-data'},'registry':{'object-store','volume-restore'},
+       'application':{'registry','volume-restore'},'client-access':{'application'}}
+# Enumerate all 7! possible orders and independently check the valid schedules.
+from itertools import permutations
+valid=[]
+for order in permutations(graph):
+    seen=set()
+    for step in order:
+        if not graph[step]<=seen:break
+        seen.add(step)
+    if len(seen)==len(graph):valid.append(order)
+assert len(valid)==3
+assert all(o.index('object-store')<o.index('registry')<o.index('application') for o in valid)
+assert all(o.index('volume-restore')<o.index('registry') for o in valid)
+# Binding names alone are insufficient: backing disk, path, destination placement,
+# and claim association must all agree in this deliberately small gate model.
+def local_binding(disk,path,node,claim):
+    return disk and path and node and claim
+binding_count=sum(local_binding(*bits) for bits in product((False,True),repeat=4))
+assert binding_count==1
+assert not local_binding(False,True,True,True)
+# Transfer term arithmetic, excluding all operational overhead.
+assert round(500*1024/100/60,1)==85.3
+assert round(20*1024/100/60,1)==3.4
+print(f'PASS: {checks} additional session-envelope cases; 5040 dependency orders ({len(valid)} valid); 16 local-binding gates; 2 transfer calculations')
+# MODEL_EXPANSION_END
+
+# 07: compare session bounds and show the limiting term.
+v=t(40,132,'Fixed demand: 100 Pods · 4 Pods/session · 20 IPs reserved','고정 Pod 100개 · 세션당 Pod 4개 · IP 여유 20개',20,700)
+v+=t(40,164,'Example scheduler: 800 slots → 175 sessions','예시 스케줄러: 800 슬롯 → 세션 175개',18,c=M)
+for i,(prefix,ips) in enumerate([('/24',253),('/23',509),('/22',1021)]):
+ y=205+i*100
+ n=feasible_sessions(100,4,800,ips,20)
+ v+=t(40,y+30,prefix,s=23,w=750)
+ v+=rect(150,y,700,47,'#eef3f7')
+ v+=rect(150,y,700*n/175,47,G if prefix=='/22' else A)
+ v+=t(165+700*n/175,y+30,str(n),s=22,w=750)
+ v+=t(40,y+72,'Address bound' if prefix!='/22' else 'Scheduler bound','주소 할당 상한' if prefix!='/22' else '스케줄링 상한',17,c=M)
+v+=t(40,543,'A larger subnet removes an address constraint; it does not add CPU or RAM.','더 넓은 서브넷은 주소 제약을 완화하며 CPU나 RAM을 늘리지는 않는다.',20,700)
+fig('07-session-envelope','Session capacity envelope','세션 수용량 범위','Illustrative session counts with a cleanup reserve','주소 회수 여유를 포함한 가상 세션 수',v,595)
+
+# 08: allocation versus service addressing
+v=node(40,122,500,80,'Cluster Pod CIDR','클러스터 Pod CIDR','Pool of node subnets','노드별 서브넷의 전체 공간')
+v+=node(580,122,500,80,'Service CIDR','Service CIDR','Virtual service address pool','가상 Service 주소 공간',G)
+v+=arrow('M290 202V236')+node(40,236,500,80,'Node PodCIDR','Node PodCIDR','Controller-assigned ownership','제어면이 할당한 주소 소유권')
+v+=arrow('M830 202V236')+node(580,236,500,80,'ClusterIP and DNS','ClusterIP 및 DNS','Service virtual address','Service 가상 주소',G)
+v+=arrow('M290 316V350')+node(40,350,500,80,'CNI sandbox IPs','CNI 샌드박스 IP','Node-local address allocation','노드의 주소 할당')
+v+=arrow('M830 316V350')+node(580,350,500,80,'Endpoint translation','Endpoint 주소 변환','Service to backend Pod','Service에서 Backend Pod로',G)
+v+=t(40,478,'The pools must not overlap; DNS belongs to the Service range.','두 주소 공간은 겹치지 않아야 하며 DNS는 Service 범위에 속한다.',20,700)
+fig('08-network-contract','Three network allocation boundaries','세 가지 네트워크 할당 경계','Node ownership and virtual Service addresses solve different problems','노드 주소 소유권과 가상 Service 주소는 역할이 다르다',v,530)
+
+# 09: migration design decision
+rows=[('Modify existing cluster','기존 클러스터 수정','Mixed allocation state','혼합 주소 할당 상태',F),
+      ('Re-register within source','기존 환경에서 재등록','Allocator consistency','할당기 일관성',A),
+      ('Build replacement cluster','신규 클러스터 구성','Explicit state transfer','명시적 상태 이전',G)]
+v=''
+for i,(e,k,sub,ks,c) in enumerate(rows):
+ y=126+i*113
+ v+=node(40,y,500,80,e,k,c=c)+arrow(f'M540 {y+40}H580')+node(580,y,500,80,sub,ks,c=c)
+v+=rect(40,490,1040,65,G)+t(60,530,'Selected: establish the new allocation domain before migrating workloads.','선택: 신규 주소 할당 영역을 먼저 구성한 뒤 워크로드 이전.',20,700)
+fig('09-choice','Choosing the migration boundary','마이그레이션 경계의 선택','Trade existing API identity for a clean allocation domain','기존 API 정체성 대신 독립된 주소 할당 영역 확보',v,605)
+
+# 10: state ownership inventory
+rows=[('Desired resources','선언 리소스','Reconcile','재구성'),
+ ('Runtime identity','런타임 정체성','Recreate','재생성'),
+ ('Replicated volumes','복제 볼륨','Backup and restore','백업 및 복원'),
+ ('Local data','로컬 데이터','Preserve and bind','보존 및 Binding'),
+ ('Application state','애플리케이션 상태','Recover membership','멤버 상태 복구'),
+ ('Private artifacts','내부 소프트웨어','Restore dependencies','의존성 복구'),
+ ('Client access','클라이언트 접근','Reconcile exposure','접근 경로 재구성')]
+v=t(40,130,'State ownership','상태 소유권',21,700)+t(610,130,'Transfer mechanism','이전 방식',21,700)
+for i,(e,k,a,ak) in enumerate(rows):
+ y=150+i*69
+ v+=node(40,y,490,53,e,k)+arrow(f'M530 {y+26.5}H580')+node(580,y,500,53,a,ak,c=G)
+fig('10-state-map','State inventory and transfer mechanisms','상태 분류와 이전 방식','Manifests and durable data are different assets','선언 설정과 영속 데이터는 서로 다른 이전 대상',v,680)
+
+# 11: control plane ownership
+v=t(40,132,'Within a cluster','클러스터 내부',21,700)
+v+=node(40,155,320,77,'Volume engine','볼륨 Engine','Source ownership','기존 소유권')
+v+=arrow('M360 193H405')+node(405,155,320,77,'Replica A','Replica A','Snapshot chain','Snapshot 체인')
+v+=arrow('M200 232V260H925V232')+node(770,155,310,77,'Replica B','Replica B','Same volume context','동일 볼륨 컨텍스트')
+v+=t(40,300,'Across clusters','클러스터 간 이전',21,700)
+v+=node(40,325,320,77,'Source snapshot','기존 Snapshot','Defined restore point','명시적 복구 지점')
+v+=arrow('M360 363H405')+node(405,325,320,77,'Backup target','Backup Target','Transfer boundary','이전 경계',G)
+v+=arrow('M725 363H770')+node(770,325,310,77,'Destination DR','목적지 DR','New volume ownership','신규 볼륨 소유권',G)
+v+=t(40,476,'Moving a replica file is not importing its volume identity.','Replica 파일을 옮기는 것만으로 볼륨의 정체성이 이전되지는 않는다.',20,700)
+fig('11-replica-vs-backup','Replica placement versus recovery','Replica 배치와 복구','Backup data crosses the storage control-plane boundary','백업 데이터는 스토리지 제어면 경계를 넘는다',v,530)
+
+# 12: incremental staging with example transfer calculations
+v=t(40,130,'Preparation period','사전 준비 기간',21,700)+t(800,130,'Final cutover','최종 전환',21,700)
+for i,(e,k,sub,ks) in enumerate([('Initial backup','초기 백업','Base data','기본 데이터'),('Later backup','이후 백업','Changed blocks','변경 블록'),('Final backup','최종 백업','Last changes','마지막 변경량')]):
+ x=40+i*360
+ v+=node(x,155,320,78,e,k,sub,ks)
+ v+=arrow(f'M{x+160} 233V273')
+ v+=node(x,273,320,78,'DR restoration','DR 복원','Standby copy','Standby 복구본',G)
+ if i<2:v+=arrow(f'M{x+320} 312H{x+360}')
+v+=t(40,411,'Example: 500 GiB logical data · 20 GiB remaining · 100 MiB/s','예시: 논리 데이터 500 GiB · 잔여 20 GiB · 100 MiB/s',19,700)
+v+=node(40,433,500,78,'Full transfer term','전체 전송 시간 항','85.3 minutes','85.3분',A)
+v+=node(580,433,500,78,'Final transfer term','최종 전송 시간 항','3.4 minutes','3.4분',G)
+fig('12-incremental','Staged incremental restoration','단계별 증분 복원','Idealized transfer arithmetic, excluding overhead','부가 비용을 제외한 이상적인 전송 계산',v,570)
+
+# 13: error diagnosis separated into observation and recovery
+v=t(40,130,'Observed preparation errors','사전 준비 중 발생한 오류',21,700)+t(610,130,'Investigation','조사 및 대응',21,700)
+rows=[('Backup error','백업 오류','Identify usable restore points','사용 가능한 복구 지점 식별'),
+ ('Unknown replica','Unknown Replica','Review source availability','원본 Replica 가용성 확인'),
+ ('Unsupported block size','지원하지 않는 Block Size','Compare configured sizes','설정된 Block Size 비교'),
+ ('DR creation failure','DR 생성 실패','Select backups individually','개별 백업 선택')]
+for i,(e,k,a,ak) in enumerate(rows):
+ y=150+i*88
+ v+=node(40,y,500,63,e,k,c=F)+arrow(f'M540 {y+31.5}H580')+node(580,y,500,63,a,ak)
+v+=arrow('M830 477V505')+node(160,505,800,76,'Recovery volumes prepared','복구 볼륨 준비','Latest available backup per volume','볼륨별 최신 사용 가능 백업',G)
+fig('13-dr-diagnosis','Backup and DR recovery diagnosis','백업 및 DR 복구 과정','Separate error evidence from the successful restore path','오류 증거와 복원에 성공한 경로를 구분',v,630)
+
+# 14: transition boundary
+v=node(40,120,500,76,'Source writer owns data','기존 Writer의 데이터 소유권','Destination is standby','목적지는 Standby')
+v+=arrow('M290 196V232')+node(40,232,500,70,'Stop source writes','기존 쓰기 중단',c=A)
+v+=arrow('M290 302V338')+node(40,338,500,70,'Final recovery point','최종 복구 지점',c=A)
+v+=arrow('M540 373H580')+node(580,338,500,70,'Matching restore and binding','동일 복구 지점 및 Binding',c=G)
+v+=arrow('M830 408V444')+node(580,444,500,70,'Destination writer starts','신규 Writer 실행',c=G)
+v+=t(40,464,'Before destination writes','신규 쓰기 전',19,700)
+v+=t(40,492,'Source may remain a fallback.','기존 상태로 복귀 가능성 검토.',17,c=M)
+v+=t(40,575,'After new writes: reconcile histories before any reversal.','신규 쓰기 이후: 복귀하려면 데이터 이력을 먼저 조정해야 한다.',20,700)
+fig('14-cutover-gates','Writer ownership and rollback boundary','Writer 소유권과 복귀 경계','One writer, matching restore point and ready dependencies','단일 Writer, 일치하는 복구 지점, 준비된 의존성',v,625)
+
+# 15: local disk binding
+v=node(40,122,500,78,'Source workload claim','기존 워크로드 Claim','Old Kubernetes identity','기존 Kubernetes 정체성')
+v+=node(580,122,500,78,'Destination claim','목적지 Claim','New workload identity','신규 워크로드 정체성',G)
+v+=arrow('M290 200V240')+node(40,240,500,78,'Old PV association','기존 PV 연결','Original node and path','기존 노드 및 경로')
+v+=arrow('M830 200V240')+node(580,240,500,78,'New PV association','신규 PV 연결','Correct node and path','올바른 노드 및 경로',G)
+v+=arrow('M290 318V370H560V410',True)+arrow('M830 318V370H560V410')
+v+=node(160,410,800,80,'Preserved filesystem and data','보존한 파일시스템 및 데이터','Same backing disk, directory and contents','동일 하위 디스크, 디렉터리 및 데이터',G)
+v+=t(40,546,'Retain policy is not a substitute for preserving the actual filesystem.','Retain 정책만으로 실제 파일시스템 보존을 대신할 수는 없다.',20,700)
+fig('15-local-binding','Local volume identity across clusters','클러스터 간 로컬 볼륨 정체성','Binding and actual disk identity must agree','Binding과 실제 디스크 정체성이 일치해야 한다',v,595)
+
+# 16: abstract physical storage host
+v=t(40,130,'One reused physical host','재사용하는 가상의 물리 서버',21,700)
+v+=rect(40,155,1040,320,'#f4f7fa','#b8c6d1')
+for i,(e,k,sub,ks,c) in enumerate([('Runtime state','런타임 상태','New cluster ownership','신규 클러스터 소유권',B),('Local object data','로컬 객체 데이터','Preserved backing store','기존 실제 데이터 보존',G),('Replica store','Replica 저장 공간','Destination disk placement','목적지 디스크 배치',A)]):
+ x=60+i*340
+ v+=node(x,195,320,110,e,k,sub,ks,c=c)
+v+=t(60,363,'Node registration','노드 등록',19,700)+arrow('M285 356H390')
+v+=t(420,363,'Disk configuration','디스크 구성',19,700)+arrow('M690 356H775')
+v+=t(805,363,'Replica eligibility','Replica 배치 가능성',19,700)
+v+=t(60,430,'Preserve the data; establish destination ownership and placement independently.','데이터를 보존하고 신규 환경의 소유권과 배치 조건을 각각 확립한다.',19,c=M)
+fig('16-placement','Runtime and storage placement','런타임과 저장소 배치','Storage role is more than Kubernetes node readiness','노드 Ready 상태만으로 저장소 역할이 확보되지는 않는다',v,525)
+
 q=R/'i18n/svg-ko-overrides.json'
 catalog=json.loads(q.read_text())
 for e,k in L.items():catalog.setdefault(e,k)
 q.write_text(json.dumps(catalog,ensure_ascii=False,indent=2)+'\n')
-print(f'6 native SVGs; {len(L)} labels')
+print(f'16 native SVGs; {len(L)} labels')

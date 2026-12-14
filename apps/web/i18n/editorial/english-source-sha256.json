@@ -40,5 +40,5 @@
   "linux-disk-io-journaling-writeback": "04479a8cdd77a6e0af4ccbbf637e656a2b4b782475e60aa7ab90b55ad4ed492e",
   "linux-host-memory-accounting-cgroups": "f23d45e3575b30649a832f64bdd4cc2ffc2e826379a290e60aab79f8ae52d2c7",
   "linux-container-runtime-storage-migration": "d9dc0079eaf68f1fde160bed5ecbcff5772dd35d941d7d06dd78ef8376222812",
-  "rokaf-k3s-cidr-cluster-migration": "b42b42343d665731e1594dff548611971d80a487065badf4d253f2848b83c6f7"
+  "rokaf-k3s-cidr-cluster-migration": "88bdd2bd79ec40af6e648f2a88df93e6c4da0e737d28850b1acf4c98117cb9a9"
 }
